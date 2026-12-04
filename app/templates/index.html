@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>遥测抓包台 · Flask + UDP PCAP</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">◈</span>
+    <div>
+      <h1>遥测报文抓包台</h1>
+      <p class="subtitle">滚动回看标记前 N 包 · 续收标记后 M 包 · 按实收顺序导出 Wireshark 可开的 PCAP</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span class="live-dot" id="live-dot"></span>
+    <span id="udp-status">UDP 接收中…</span>
+    <span class="clock" id="clock">--:--:--</span>
+  </div>
+</header>
+
+<main class="container">
+
+  <section class="config-chips" id="config-chips" aria-label="启动配置">
+    <span class="chip">历史 N = <b id="cfg-n">–</b></span>
+    <span class="chip">后续 M = <b id="cfg-m">–</b></span>
+    <span class="chip">总槽 S = <b id="cfg-s">–</b></span>
+    <span class="chip">定长报文 = <b id="cfg-size">–</b> B</span>
+    <span class="chip">UDP 端口 = <b id="cfg-udp">–</b></span>
+    <span class="chip chip-hint">N / M / S 仅在启动时由环境变量设定</span>
+  </section>
+
+  <div id="banner" class="banner hidden" role="alert"></div>
+
+  <section class="cards">
+    <article class="card">
+      <div class="card-label">累计实收</div>
+      <div class="card-value" id="stat-total">0</div>
+      <div class="card-foot">UDP 数据报总数</div>
+    </article>
+    <article class="card">
+      <div class="card-label">滚动窗口</div>
+      <div class="card-value"><span id="stat-rolling">0</span><span class="card-unit" id="stat-rolling-n">/ 0</span></div>
+      <div class="card-foot">保留最近 N 包</div>
+    </article>
+    <article class="card card-used">
+      <div class="card-label">已用槽</div>
+      <div class="card-value" id="stat-used">0</div>
+      <div class="card-foot">池中唯一正文份数（共享只占一槽）</div>
+    </article>
+    <article class="card card-reserved">
+      <div class="card-label">预留槽</div>
+      <div class="card-value" id="stat-reserved">0</div>
+      <div class="card-foot">进行中抓包尚缺的后续包名额</div>
+    </article>
+    <article class="card">
+      <div class="card-label">准入余量</div>
+      <div class="card-value" id="stat-headroom">0</div>
+      <div class="card-foot">S − 已用 − 预留</div>
+    </article>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>槽位池占用</h2>
+      <span class="panel-meta" id="slot-text">–</span>
+    </div>
+    <div class="slot-bar" id="slot-bar">
+      <div class="slot-seg slot-used-seg" id="seg-used" style="width:0%"></div>
+      <div class="slot-seg slot-reserved-seg" id="seg-reserved" style="width:0%"></div>
+    </div>
+    <div class="legend">
+      <span><i class="dot dot-used"></i>已用正文 <b id="legend-used">0</b></span>
+      <span><i class="dot dot-reserved"></i>预留名额 <b id="legend-reserved">0</b></span>
+      <span><i class="dot dot-free"></i>空闲 <b id="legend-free">0</b></span>
+      <span class="legend-note" id="rejection-note"></span>
+    </div>
+  </section>
+
+  <section class="workgrid">
+    <div class="panel action-panel">
+      <div class="panel-head"><h2>发起抓包</h2></div>
+      <p class="help">
+        点击瞬间冻结滚动窗口中最近的 <b id="help-n">N</b> 包作为“标记前”历史，
+        随后收录到达的 <b id="help-m">M</b> 包作为“标记后”，完成后按实收顺序生成 PCAP。
+        多次点击产生的抓包<b>可以重叠</b>；历史不足或整段槽位留不出时本次请求被拒绝，
+        已受理抓包与滚动收包不受影响。
+      </p>
+      <button class="btn btn-primary btn-large" id="btn-capture">● 开始抓包（冻结 N + 续收 M）</button>
+      <div class="action-hint" id="capture-hint">准备就绪：等待滚动窗口集齐 N 包即可点击。</div>
+
+      <hr class="divider">
+
+      <div class="panel-head"><h2>本地定长 UDP 样例</h2></div>
+      <p class="help">向本机 UDP 端口发送带 <code>TLM1</code> 头（序号 + 时间戳 + 遥测读数）的定长报文；
+        可设置在第 <code>jump-at</code> 包发生读数跳变，模拟网管排查场景。</p>
+      <form id="sender-form" class="sender-form">
+        <label>包数<input type="number" id="send-count" value="60" min="1" max="100000"></label>
+        <label>间隔 ms<input type="number" id="send-interval" value="40" min="0" max="10000"></label>
+        <label>定长 B<input type="number" id="send-size" min="24" step="1"></label>
+        <label>跳变点(包序)<input type="number" id="send-jump" placeholder="如 25" min="1"></label>
+        <button type="submit" class="btn btn-secondary" id="btn-send-sample">发送样例报文</button>
+      </form>
+      <div class="action-hint" id="sample-status"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>滚动窗口最近报文</h2>
+        <span class="panel-meta" id="rolling-meta"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>#</th><th>序号</th><th>长度</th><th>来源</th><th>接收时间</th></tr></thead>
+          <tbody id="rolling-tbody">
+            <tr><td colspan="5" class="empty">尚无报文，先用左侧样例发送器发一批。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>抓包记录</h2>
+      <span class="panel-meta">完成后可下载 PCAP（Wireshark 直接打开）或删除</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table captures-table">
+        <thead>
+          <tr>
+            <th>编号</th><th>状态</th><th>段落 (N+M)</th><th>进度</th>
+            <th>创建时间</th><th>PCAP 大小</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="captures-tbody">
+          <tr><td colspan="7" class="empty">还没有抓包记录。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel docs">
+    <div class="panel-head"><h2>命令行 / Compose 用法</h2></div>
+    <pre class="code-block"># 启动（网页 http://localhost:8080，UDP 9999）
+docker compose up --build
+
+# 宿主机直接发送定长样例（先凑够 N 包历史，再点网页抓包，然后再发 M 包）
+python3 scripts/udp_sender.py --host 127.0.0.1 --port 9999 \
+    --count 80 --interval 0.05 --jump-at 40
+
+# 或用 compose 自带的一次性发送服务
+docker compose --profile sender run --rm udp-sender --count 120 --jump-at 60
+
+# 自定义 N / M / 总槽
+N_HISTORY=8 M_POST=8 SLOT_TOTAL=64 WEB_PORT=8080 docker compose up --build</pre>
+  </section>
+
+  <footer class="footer">
+    遥测抓包台 · Flask + 原生 UDP 线程 + 手写 PCAP(Ethernet/IPv4/UDP) · 槽位在滚动留存 / 进行中抓包正文 / 预留名额间共享
+  </footer>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

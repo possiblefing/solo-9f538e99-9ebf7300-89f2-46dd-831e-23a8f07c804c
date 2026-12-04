@@ -1,0 +1,40 @@
+services:
+  pcap-web:
+    build: .
+    image: telemetry-pcap:latest
+    container_name: telemetry-pcap
+    restart: unless-stopped
+    ports:
+      # 网页 / HTTP API：宿主机 ${WEB_PORT:-8080} -> 容器 8000
+      - "${WEB_PORT:-8080}:8000"
+      # UDP 遥测接收端口：宿主机 ${UDP_PORT:-9999} -> 容器同端口
+      - "${UDP_PORT:-9999}:${UDP_PORT:-9999}/udp"
+    environment:
+      # 抓包参数在开场（启动）时设定，改这里后重新 up 生效
+      N_HISTORY: "${N_HISTORY:-20}"        # 点抓包时冻结的最近历史包数 N
+      M_POST: "${M_POST:-20}"              # 点抓包后继续接收的包数 M
+      SLOT_TOTAL: "${SLOT_TOTAL:-200}"     # 共享槽位总数 S
+      PACKET_SIZE: "${PACKET_SIZE:-128}"   # 样例定长报文长度（字节）
+      UDP_HOST: "0.0.0.0"
+      UDP_PORT: "${UDP_PORT:-9999}"
+      WEB_HOST: "0.0.0.0"
+      WEB_PORT: "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/config', timeout=3).status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # 可选：一次性定长 UDP 样例发送器。
+  #   docker compose --profile sender run --rm udp-sender --count 120 --interval 0.05 --jump-at 60
+  # 也可以在宿主机直接运行 scripts/udp_sender.py 向映射端口发送。
+  udp-sender:
+    build: .
+    image: telemetry-pcap:latest
+    container_name: telemetry-udp-sender
+    profiles: ["sender"]
+    depends_on:
+      - pcap-web
+    command: ["python", "-m", "app.sender", "--host", "pcap-web", "--port", "9999", "--count", "120", "--interval", "0.05", "--jump-at", "60"]
+    restart: "no"
