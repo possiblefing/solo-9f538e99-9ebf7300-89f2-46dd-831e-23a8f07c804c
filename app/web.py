@@ -10,7 +10,8 @@ from flask import Flask, Response, jsonify, render_template, request
 
 from . import sender as sender_mod
 from .config import Config
-from .pool import CaptureInProgress, CaptureRejected, CaptureManager
+from .pool import (CaptureFailed, CaptureInProgress, CaptureRejected,
+                   CaptureManager)
 
 log = logging.getLogger("web")
 
@@ -152,7 +153,11 @@ def create_app(config: Config | None = None,
         try:
             blob = mgr.pcap_bytes(cid)
         except CaptureInProgress:
-            return _err(409, "NOT_READY", "抓包仍在收集中，PCAP 尚未生成")
+            state = "生成中" if cap.status == "sealing" else "收集中"
+            return _err(409, "NOT_READY", f"抓包仍在{state}，PCAP 尚未生成")
+        except CaptureFailed:
+            return _err(409, "PCAP_FAILED",
+                        f"该抓包生成 PCAP 失败：{cap.error or '未知错误'}")
         return Response(
             blob,
             mimetype="application/vnd.tcpdump.pcap",
@@ -166,7 +171,7 @@ def create_app(config: Config | None = None,
         except KeyError:
             return _err(404, "NOT_FOUND", "抓包记录不存在")
         except CaptureInProgress:
-            return _err(409, "IN_PROGRESS", "抓包仍在收集中，完成后才能删除")
+            return _err(409, "IN_PROGRESS", "抓包仍在收包或生成中，完成后才能删除")
         return jsonify({"ok": True, "stats": mgr.stats()})
 
     # -------------------------------------------------------- sample sender

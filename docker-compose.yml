@@ -14,6 +14,7 @@ services:
       N_HISTORY: "${N_HISTORY:-20}"        # 点抓包时冻结的最近历史包数 N
       M_POST: "${M_POST:-20}"              # 点抓包后继续接收的包数 M
       SLOT_TOTAL: "${SLOT_TOTAL:-200}"     # 共享槽位总数 S
+      SEAL_LIMIT: "${SEAL_LIMIT:-4}"       # 同时持有封盘名额的抓包上限 L（收包中+生成中）
       PACKET_SIZE: "${PACKET_SIZE:-128}"   # 样例定长报文长度（字节）
       UDP_HOST: "0.0.0.0"
       UDP_PORT: "${UDP_PORT:-9999}"

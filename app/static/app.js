@@ -5,13 +5,16 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   liveDot: $("live-dot"), udpStatus: $("udp-status"), clock: $("clock"),
-  cfgN: $("cfg-n"), cfgM: $("cfg-m"), cfgS: $("cfg-s"), cfgSize: $("cfg-size"), cfgUdp: $("cfg-udp"),
+  cfgN: $("cfg-n"), cfgM: $("cfg-m"), cfgS: $("cfg-s"), cfgL: $("cfg-l"),
+  cfgSize: $("cfg-size"), cfgUdp: $("cfg-udp"),
   helpN: $("help-n"), helpM: $("help-m"),
   banner: $("banner"),
   statTotal: $("stat-total"), statRolling: $("stat-rolling"), statRollingN: $("stat-rolling-n"),
   statUsed: $("stat-used"), statReserved: $("stat-reserved"), statHeadroom: $("stat-headroom"),
+  statSealUsed: $("stat-seal-used"), statSealLimit: $("stat-seal-limit"),
   slotText: $("slot-text"), segUsed: $("seg-used"), segReserved: $("seg-reserved"),
   legendUsed: $("legend-used"), legendReserved: $("legend-reserved"), legendFree: $("legend-free"),
+  legendSeal: $("legend-seal"),
   rejectionNote: $("rejection-note"),
   btnCapture: $("btn-capture"), captureHint: $("capture-hint"),
   senderForm: $("sender-form"), sendCount: $("send-count"), sendInterval: $("send-interval"),
@@ -66,6 +69,7 @@ function renderConfig(cfg) {
   els.cfgN.textContent = cfg.n_history;
   els.cfgM.textContent = cfg.m_post;
   els.cfgS.textContent = cfg.slot_total;
+  els.cfgL.textContent = cfg.seal_limit;
   els.cfgSize.textContent = cfg.packet_size;
   els.cfgUdp.textContent = `${cfg.udp_port}`;
   els.helpN.textContent = cfg.n_history;
@@ -82,6 +86,8 @@ function renderStats(stats) {
   els.statRollingN.textContent = `/ ${cfg.n_history}`;
   els.statUsed.textContent = stats.used_slots;
   els.statReserved.textContent = stats.reserved_slots;
+  els.statSealUsed.textContent = stats.seal_used;
+  els.statSealLimit.textContent = `/ ${stats.seal_limit}`;
   els.statHeadroom.textContent = stats.admission_headroom;
 
   const S = cfg.slot_total;
@@ -93,6 +99,7 @@ function renderStats(stats) {
   els.legendUsed.textContent = stats.used_slots;
   els.legendReserved.textContent = stats.reserved_slots;
   els.legendFree.textContent = stats.free_slots;
+  els.legendSeal.textContent = `${stats.seal_available} 可用 / ${stats.seal_limit}`;
 
   if (stats.last_rejection) {
     const r = stats.last_rejection;
@@ -125,18 +132,29 @@ function renderStats(stats) {
     els.captureHint.textContent =
       `历史不足：滚动窗口 ${stats.rolling_count}/${cfg.n_history}，再收 ${cfg.n_history - stats.rolling_count} 包即可抓包。`;
     els.captureHint.className = "action-hint flash-err";
+  } else if (stats.seal_available < 1) {
+    els.captureHint.textContent =
+      `封盘名额已满：${stats.seal_used}/${stats.seal_limit} 个抓包正在收包或生成 PCAP，点击将被拒绝；等待其中一份生成成功或失败归还名额。`;
+    els.captureHint.className = "action-hint flash-err";
   } else if (stats.admission_headroom < cfg.m_post) {
     els.captureHint.textContent =
-      `历史已齐，但槽位余量不足：准入余量 ${stats.admission_headroom} < 本次 M=${cfg.m_post}，点击将被拒绝（可删除已完成抓包或调大 S 后重启）。`;
+      `历史已齐、封盘名额可用（${stats.seal_available}/${cfg.seal_limit}），但槽位余量不足：准入余量 ${stats.admission_headroom} < 本次 M=${cfg.m_post}，点击将被拒绝（可删除已完成抓包或调大 S 后重启）。`;
     els.captureHint.className = "action-hint flash-err";
   } else {
-    const active = stats.captures.filter((c) => c.status === "collecting").length;
+    const active = stats.collecting_count + stats.sealing_count;
     els.captureHint.textContent = active
-      ? `历史已齐，可再次点击发起重叠抓包；当前有 ${active} 个抓包进行中。`
-      : "准备就绪：点击即冻结最近 N 包并续收 M 包。";
+      ? `历史已齐，可再次点击发起重叠抓包；当前 ${stats.collecting_count} 个收包中、${stats.sealing_count} 个生成中，封盘名额 ${stats.seal_available}/${cfg.seal_limit} 可用。`
+      : `准备就绪：点击即冻结最近 N 包并续收 M 包（封盘名额 ${stats.seal_available}/${cfg.seal_limit} 可用）。`;
     els.captureHint.className = "action-hint";
   }
 }
+
+const statusMeta = {
+  collecting: { badge: "badge-collecting", label: "收包中" },
+  sealing: { badge: "badge-sealing", label: "生成中" },
+  completed: { badge: "badge-completed", label: "可下载" },
+  failed: { badge: "badge-failed", label: "生成失败" },
+};
 
 function renderCaptures(captures) {
   if (!captures.length) {
@@ -144,21 +162,36 @@ function renderCaptures(captures) {
     return;
   }
   els.capturesTbody.innerHTML = captures.map((c) => {
-    const status = c.status === "completed"
-      ? `<span class="badge badge-completed">已完成</span>`
-      : `<span class="badge badge-collecting">收集中</span>`;
-    const progress = c.status === "completed"
-      ? `<span class="progress-text">${c.n_history}+${c.m_post}=${c.total_packets} 包</span>`
-      : `<span class="mini-progress"><i style="width:${Math.round(c.progress * 100)}%"></i></span>
+    const meta = statusMeta[c.status] || { badge: "", label: c.status };
+    let status = `<span class="badge ${meta.badge}">${meta.label}</span>`;
+    if (c.status === "failed" && c.error) {
+      status += `<div class="row-error" title="${escapeHtml(c.error)}">${escapeHtml(c.error)}</div>`;
+    }
+    let progress;
+    if (c.status === "collecting") {
+      progress = `<span class="mini-progress"><i style="width:${Math.round(c.progress * 100)}%"></i></span>
          <span class="progress-text">${c.collected}/${c.m_post}</span>`;
-    const actions = c.can_download
-      ? `<div class="row-actions">
+    } else if (c.status === "sealing") {
+      progress = `<span class="mini-progress sealing"><i style="width:100%"></i></span>
+         <span class="progress-text">M=${c.m_post} 已收齐，正在生成</span>`;
+    } else {
+      progress = `<span class="progress-text">${c.n_history}+${c.m_post}=${c.total_packets} 包</span>`;
+    }
+    let actions;
+    if (c.can_download) {
+      actions = `<div class="row-actions">
            <a class="btn btn-sm btn-download" href="${c.download_url}" download="${escapeHtml(c.pcap_name)}">⬇ 下载 PCAP</a>
            <button class="btn btn-sm btn-delete" data-delete="${c.id}">删除</button>
-         </div>`
-      : `<div class="row-actions">
-           <button class="btn btn-sm btn-delete" data-delete="${c.id}" disabled title="收集中，完成后可删除">删除</button>
          </div>`;
+    } else if (c.status === "failed") {
+      actions = `<div class="row-actions">
+           <button class="btn btn-sm btn-delete" data-delete="${c.id}">删除</button>
+         </div>`;
+    } else {
+      actions = `<div class="row-actions">
+           <button class="btn btn-sm btn-delete" data-delete="${c.id}" disabled title="收包/生成中，完成后可删除">删除</button>
+         </div>`;
+    }
     return `
       <tr>
         <td class="mono">#${String(c.number).padStart(3, "0")}<br><span style="color:#64789c;font-size:11px">${c.id.slice(0, 8)}</span></td>
@@ -200,10 +233,11 @@ async function createCapture() {
     if (r.ok && r.body && r.body.ok) {
       const c = r.body.capture;
       showBanner("ok",
-        `已受理抓包 #${String(c.number).padStart(3, "0")}：冻结最近 ${c.n_history} 包历史，继续接收 ${c.m_post} 包后生成 PCAP。`, 4000);
+        `已受理抓包 #${String(c.number).padStart(3, "0")}：冻结最近 ${c.n_history} 包历史，继续接收 ${c.m_post} 包后在后台生成 PCAP。`, 4000);
     } else {
       const b = r.body || {};
       const reasonText = b.reason === "HISTORY_INSUFFICIENT" ? "历史不足，已拒绝"
+        : b.reason === "SEAL_FULL" ? "封盘名额已满，已拒绝"
         : b.reason === "SLOTS_FULL" ? "槽位不足，已拒绝" : "抓包被拒绝";
       showBanner("error", `【${reasonText}】${b.error || r.status}\n${b.details ? JSON.stringify(b.details, null, 0) : ""}`, 12000);
     }
@@ -216,7 +250,7 @@ async function createCapture() {
 }
 
 async function deleteCapture(id, btn) {
-  if (!window.confirm("确定删除该已完成抓包及其 PCAP？此操作不可恢复。")) return;
+  if (!window.confirm("确定删除该抓包记录及其 PCAP？此操作不可恢复。")) return;
   if (btn) btn.disabled = true;
   try {
     const r = await api(`/api/captures/${encodeURIComponent(id)}`, { method: "DELETE" });

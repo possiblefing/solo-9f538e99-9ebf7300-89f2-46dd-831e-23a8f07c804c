@@ -20,10 +20,10 @@ def main() -> int:
 
     cfg = Config.from_env()
     log.info(
-        "starting telemetry capture bench: N=%s M=%s S=%s packet_size=%sB "
-        "udp=%s:%s web=%s:%s",
-        cfg.n_history, cfg.m_post, cfg.slot_total, cfg.packet_size,
-        cfg.udp_host, cfg.udp_port, cfg.web_host, cfg.web_port,
+        "starting telemetry capture bench: N=%s M=%s S=%s seal_limit=%s "
+        "packet_size=%sB udp=%s:%s web=%s:%s",
+        cfg.n_history, cfg.m_post, cfg.slot_total, cfg.seal_limit,
+        cfg.packet_size, cfg.udp_host, cfg.udp_port, cfg.web_host, cfg.web_port,
     )
     if cfg.slot_total < cfg.n_history:
         log.error(
@@ -45,6 +45,8 @@ def main() -> int:
     def _shutdown(signum, _frame):
         log.info("received signal %s, shutting down", signum)
         receiver.stop()
+        # Do not block shutdown on in-flight PCAP builds.
+        manager.close(wait=False)
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, _shutdown)
@@ -57,6 +59,7 @@ def main() -> int:
                 threaded=True, use_reloader=False, debug=False)
     finally:
         receiver.stop()
+        manager.close(wait=False)
     return 0
 
 

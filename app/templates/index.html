@@ -28,9 +28,10 @@
     <span class="chip">历史 N = <b id="cfg-n">–</b></span>
     <span class="chip">后续 M = <b id="cfg-m">–</b></span>
     <span class="chip">总槽 S = <b id="cfg-s">–</b></span>
+    <span class="chip">封盘名额 L = <b id="cfg-l">–</b></span>
     <span class="chip">定长报文 = <b id="cfg-size">–</b> B</span>
     <span class="chip">UDP 端口 = <b id="cfg-udp">–</b></span>
-    <span class="chip chip-hint">N / M / S 仅在启动时由环境变量设定</span>
+    <span class="chip chip-hint">N / M / S / L 仅在启动时由环境变量设定</span>
   </section>
 
   <div id="banner" class="banner hidden" role="alert"></div>
@@ -54,7 +55,12 @@
     <article class="card card-reserved">
       <div class="card-label">预留槽</div>
       <div class="card-value" id="stat-reserved">0</div>
-      <div class="card-foot">进行中抓包尚缺的后续包名额</div>
+      <div class="card-foot">收包中抓包尚缺的后续包名额</div>
+    </article>
+    <article class="card card-seal">
+      <div class="card-label">封盘名额</div>
+      <div class="card-value"><span id="stat-seal-used">0</span><span class="card-unit" id="stat-seal-limit">/ 0</span></div>
+      <div class="card-foot">收包中 + 生成中占用；成功/失败即归还</div>
     </article>
     <article class="card">
       <div class="card-label">准入余量</div>
@@ -76,6 +82,7 @@
       <span><i class="dot dot-used"></i>已用正文 <b id="legend-used">0</b></span>
       <span><i class="dot dot-reserved"></i>预留名额 <b id="legend-reserved">0</b></span>
       <span><i class="dot dot-free"></i>空闲 <b id="legend-free">0</b></span>
+      <span><i class="dot dot-seal"></i>封盘名额 <b id="legend-seal">0</b></span>
       <span class="legend-note" id="rejection-note"></span>
     </div>
   </section>
@@ -86,7 +93,8 @@
       <p class="help">
         点击瞬间冻结滚动窗口中最近的 <b id="help-n">N</b> 包作为“标记前”历史，
         随后收录到达的 <b id="help-m">M</b> 包作为“标记后”，完成后按实收顺序生成 PCAP。
-        多次点击产生的抓包<b>可以重叠</b>；历史不足或整段槽位留不出时本次请求被拒绝，
+        多次点击产生的抓包<b>可以重叠</b>；每次受理占用一个“封盘名额”，收满后 PCAP 在后台生成，
+        期间 UDP 收包与网页统计不受影响。历史不足、封盘名额已满或整段槽位留不出时本次请求被拒绝，
         已受理抓包与滚动收包不受影响。
       </p>
       <button class="btn btn-primary btn-large" id="btn-capture">● 开始抓包（冻结 N + 续收 M）</button>
@@ -126,7 +134,7 @@
   <section class="panel">
     <div class="panel-head">
       <h2>抓包记录</h2>
-      <span class="panel-meta">完成后可下载 PCAP（Wireshark 直接打开）或删除</span>
+      <span class="panel-meta">PCAP 后台生成；完成后可下载（Wireshark 直接打开），失败/完成均可删除</span>
     </div>
     <div class="table-wrap">
       <table class="data-table captures-table">
@@ -155,8 +163,8 @@ python3 scripts/udp_sender.py --host 127.0.0.1 --port 9999 \
 # 或用 compose 自带的一次性发送服务
 docker compose --profile sender run --rm udp-sender --count 120 --jump-at 60
 
-# 自定义 N / M / 总槽
-N_HISTORY=8 M_POST=8 SLOT_TOTAL=64 WEB_PORT=8080 docker compose up --build</pre>
+# 自定义 N / M / 总槽 / 封盘名额
+N_HISTORY=8 M_POST=8 SLOT_TOTAL=64 SEAL_LIMIT=4 WEB_PORT=8080 docker compose up --build</pre>
   </section>
 
   <footer class="footer">

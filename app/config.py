@@ -27,6 +27,7 @@ class Config:
     n_history: int          # N: rolling-retained / frozen history packets
     m_post: int             # M: packets received after the capture marker
     slot_total: int         # S: shared slot pool capacity
+    seal_limit: int         # L: max captures holding a seal quota (collecting/sealing)
     packet_size: int        # fixed length of the sample UDP payload
     udp_host: str
     udp_port: int
@@ -41,6 +42,7 @@ class Config:
             n_history=_int_env(env, "N_HISTORY", 20),
             m_post=_int_env(env, "M_POST", 20),
             slot_total=_int_env(env, "SLOT_TOTAL", 200),
+            seal_limit=_int_env(env, "SEAL_LIMIT", 4),
             packet_size=_int_env(env, "PACKET_SIZE", 128, minimum=24),
             udp_host=env.get("UDP_HOST", "0.0.0.0"),
             udp_port=_int_env(env, "UDP_PORT", 9999),
@@ -54,6 +56,7 @@ class Config:
             "n_history": self.n_history,
             "m_post": self.m_post,
             "slot_total": self.slot_total,
+            "seal_limit": self.seal_limit,
             "packet_size": self.packet_size,
             "udp_host": self.udp_host,
             "udp_port": self.udp_port,
